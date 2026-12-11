@@ -1,0 +1,6 @@
+sku,warehouse,qty,distance_km,name
+SKU-SHOE,WH-East,0,0,Running Shoes
+SKU-SHOE,WH-West,14,320,Running Shoes
+SKU-SHOE-ALT,WH-Central,6,150,Trail Runner Shoes (similar)
+SKU-HEAD,WH-East,25,0,Wireless Headphones
+SKU-LAPT,WH-East,3,0,Laptop 14in

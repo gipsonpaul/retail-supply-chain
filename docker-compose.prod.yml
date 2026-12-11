@@ -1,0 +1,103 @@
+# Hardened production stack: non-root, read-only, no extra privileges, no direct internet for the app.
+name: retail-cx
+
+x-hardened: &hardened
+  read_only: true
+  user: "10001:10001"
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *hardened
+    build: { context: ., dockerfile: deploy/Dockerfile }
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: .env.prod
+    environment:
+      DB_PATH: /data/retail_orders.db
+      MEMORY_FILE: /data/memory.json
+      LOG_DIR: /data/logs
+      LOG_LEVEL: INFO
+      ALLOW_DEV_LOGIN: "0"
+      SHOW_DEMO_LOGINS: "0"
+      RETRIEVER: hybrid            # keyword + meaning search (needs models/all-MiniLM-L6-v2, see Runbook 9b)
+      HF_HUB_OFFLINE: "1"          # never download models at run time
+      HF_HOME: /tmp/hf
+      SEED_DEMO_DATA: "0"          # no demo customers in production; load real data with scripts/import_data.py
+    volumes: ["appdata:/data"]
+    tmpfs: ["/tmp"]
+    networks: [internal, egress]        # egress network only reaches the Anthropic API via the proxy rules of your host firewall
+    depends_on: [ollama]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8000/healthz')"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  ui:
+    <<: *hardened
+    build: { context: ., dockerfile: deploy/Dockerfile }
+    command: ["streamlit", "run", "ui/app.py", "--server.port", "8501", "--server.address", "0.0.0.0"]
+    environment: { API_URL: "http://api:8000", HOME: /tmp }
+    tmpfs: ["/tmp"]
+    networks: [internal]
+    depends_on: [api]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  ollama:
+    image: ollama/ollama:latest
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    user: "10001:10001"
+    environment: { HOME: /ollama }
+    volumes: ["ollama:/ollama/.ollama"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+
+  otel-collector:
+    image: otel/opentelemetry-collector:latest
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    user: "10001:10001"
+    read_only: true
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "/otelcol", "--version"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  nginx:
+    image: nginx:stable-alpine
+    ports: ["443:443", "80:80"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/nginx.conf:ro"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    cap_add: ["NET_BIND_SERVICE", "CHOWN", "SETGID", "SETUID"]
+    networks: [internal, egress]
+    depends_on: [api, ui]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+networks:
+  internal:
+    driver: bridge
+    internal: true                      # no internet from this network
+  egress:
+    driver: bridge
+
+volumes:
+  appdata:
+  ollama:

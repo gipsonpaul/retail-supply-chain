@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "retail_orders": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-sqlite@0.6.2", "--db-path", "./data/retail_orders.db"]
+    },
+    "return_policies": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem@2025.1.14", "./data/policies"]
+    }
+  }
+}

@@ -1,0 +1,7 @@
+order_id,user_id,sku,item,price,status,carrier,tracking,eta,delivered_on,final_sale
+ORD-5512,user-alice,SKU-HEAD,Wireless Headphones,39.99,DELIVERED,DHL,TRK100,,-5d,0
+ORD-5513,user-alice,SKU-LAPT,Laptop 14in,899.00,IN_TRANSIT,UPS,TRK101,+2d,,0
+ORD-6001,user-bob,SKU-SHOE,Running Shoes,120.00,DELIVERED,FedEx,TRK200,,-10d,0
+ORD-6002,user-bob,SKU-CAP,Cap (final sale),15.00,DELIVERED,FedEx,TRK201,,-3d,1
+ORD-7001,user-carol,SKU-SHOE,Running Shoes,120.00,PROCESSING,-,-,+6d,,0
+ORD-8001,user-dave,SKU-HEAD,Wireless Headphones,39.99,DELIVERED,DHL,TRK300,,-2d,0

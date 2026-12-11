@@ -1,0 +1,9 @@
+.env
+.env.prod
+__pycache__/
+*.pyc
+.venv/
+data/retail_orders.db
+data/chroma/
+logs/
+models/

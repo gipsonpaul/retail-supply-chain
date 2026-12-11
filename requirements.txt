@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+httpx
+anthropic
+python-dotenv
+pydantic
+streamlit
+pytest
+langgraph
+sentence-transformers
+PyJWT
+pandas

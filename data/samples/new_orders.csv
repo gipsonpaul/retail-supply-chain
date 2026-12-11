@@ -1,0 +1,4 @@
+order_id,user_id,sku,item,price,status,carrier,tracking,eta,delivered_on,final_sale
+ORD-9001,user-erin,SKU-HEAD,Wireless Headphones,39.99,DELIVERED,DHL,TRK900,,-3d,0
+ORD-9002,user-erin,SKU-LAPT,Laptop 14in,899.00,IN_TRANSIT,UPS,TRK901,+2d,,0
+ORD-9003,user-frank,SKU-SHOE,Running Shoes,120.00,DELIVERED,FedEx,TRK902,,-8d,0

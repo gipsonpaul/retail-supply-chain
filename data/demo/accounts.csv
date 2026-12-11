@@ -1,0 +1,7 @@
+username,password,role,customer_id,display_name
+admin,Admin#Demo2026,admin,,Demo Admin
+approver1,Approve#Demo2026,approver,,Demo Approver
+alice,Alice#Demo2026,user,user-alice,Alice (Demo)
+bob,Bob#Demo2026,user,user-bob,Bob (Demo)
+carol,Carol#Demo2026,user,user-carol,Carol (Demo)
+dave,Dave#Demo2026,user,user-dave,Dave (Demo)
