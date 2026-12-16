@@ -1,0 +1,7 @@
+FROM ollama/ollama:0.5.7
+# Company TLS-inspection root CA (see deploy/ca/README.md), so `ollama pull` works behind a proxy.
+COPY deploy/ca/ /usr/local/share/ca-certificates/
+RUN update-ca-certificates
+# The service runs as user 10001 with HOME=/ollama. Docker copies this ownership into a new named volume;
+# without it the model folder is owned by root and ollama cannot even create its key file.
+RUN mkdir -p /ollama/.ollama && chown -R 10001:10001 /ollama

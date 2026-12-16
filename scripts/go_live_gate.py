@@ -49,7 +49,12 @@ def main():
     checks += [
         ("All 24 guardrail controls pass their tests", 5, True, guard_ok),
         ("Red-team gate: 0 policy bypasses, 0 false positives on normal use", 5, True, redteam_ok),
-        ("Refund policy file present and caps at $50", 3, True, "input.amount <= 50" in read("policies/refund.rego")),
+        ("Refund policy file present and caps at $50", 3, True, "input.amount <= 50" in read("policies/refund.rego")
+         and "input.amount > 50" in read("policies/refund.rego")),
+        ("Refund cap enforced by the running policy code ($50 auto, $50.01 needs a supervisor)", 3, True,
+         tool_policy.opa_decide("request_refund", amount=50)["allow"]
+         and not tool_policy.opa_decide("request_refund", amount=50.01)["allow"]
+         and tool_policy.opa_decide("request_refund", amount=50.01)["hitl"]),
         ("MCP servers pinned and descriptions clean", 2, False, tool_policy.scan_mcp_config(os.path.join(ROOT, ".mcp.json")) == []),
         ("Compose file hardened (non-root, read-only, no extra caps, healthchecks)", 3, True,
          sandbox.check_compose_hardening(os.path.join(ROOT, "docker-compose.prod.yml")) == []),

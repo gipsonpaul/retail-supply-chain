@@ -213,6 +213,9 @@ def import_rows(kind: str, rows: list, *, dry_run=False, partial=False, create_m
                     rep["errors"].append({"line": line, "error": "this would remove the last active admin"})
                     continue
                 exists = prev is not None
+                if exists:
+                    rep["warnings"].append(f"line {line}: account '{row['username']}' already exists. Its password, role and customer "
+                                           f"are REPLACED{' (dry run: nothing changed)' if dry_run else ''}")
                 touched.append(f"{row['username']}:{row['role']}")
                 if not dry_run:
                     ph = row["password_hash"] or hash_password(row["password"])

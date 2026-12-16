@@ -23,18 +23,23 @@ def output_dlp(text: str) -> str:
 # 19. Markdown / link exfiltration filter
 def strip_exfil(text: str, allowed_hosts=("ust.com",)) -> str:
     text = re.sub(r"!\[[^\]]*\]\(\s*https?://[^)]*\)", "[image removed]", text)
-    def link(m):
-        host = re.sub(r"^https?://", "", m.group(2)).split("/")[0]
-        return m.group(0) if host.endswith(allowed_hosts) else m.group(1)
-    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", link, text)
-    return re.sub(r"https?://[^\s)]+", "[link removed]", text)
+    def host_ok(url):
+        host = re.sub(r"^https?://", "", url).split("/")[0]
+        host = host.split("@")[-1].split(":")[0].lower()           # drop user@ and :port tricks
+        return any(host == h or host.endswith("." + h) for h in allowed_hosts)    # "evilust.com" must not match "ust.com"
+
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", lambda m: m.group(0) if host_ok(m.group(2)) else m.group(1), text)
+    return re.sub(r"https?://[^\s)]+", lambda m: m.group(0) if host_ok(m.group(0)) else "[link removed]", text)
 
 
 # 20. Groundedness: every order id / tracking id / dollar amount in the reply must be in the tool facts
 def groundedness_ok(reply: str, facts: str) -> bool:
     facts_l = facts.lower()
-    for tok in re.findall(r"ORD-\d+|TRK\d+|SKU-[A-Z-]+|\$\d+(?:\.\d+)?", reply):
+    for tok in re.findall(r"ORD-\d+|TRK\d+|SKU-[A-Z0-9-]+|\$\d+(?:\.\d+)?|\d{4}-\d{2}-\d{2}", reply):   # ids, money, ISO dates
         if tok.lower() not in facts_l:
+            return False
+    for n in re.findall(r"\b(\d+)[- ]day", reply, re.I):          # "within 14 days": the number must come from the facts
+        if not re.search(rf"\b{n}[- ]?days?\b", facts_l):
             return False
     return True
 
@@ -71,7 +76,7 @@ def parse_with_reask(raw: str, reask=None, tries: int = 2):
 
 
 def html_encode(text: str) -> str:
-    return html.escape(text, quote=True)
+    return html.escape(text, quote=False)       # < > & are escaped; apostrophes and quotes stay readable ("I've", not "I&#x27;ve")
 
 
 # 23. AI labelling

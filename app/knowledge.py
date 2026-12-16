@@ -22,6 +22,7 @@ import logging
 import math
 import os
 import re
+import threading
 from collections import Counter
 
 from .guardrails.rag import sanitise_doc
@@ -89,6 +90,7 @@ class BM25Retriever(Retriever):
 
     def __init__(self, directory: str | None = None):
         self.dir = directory or KNOWLEDGE_DIR
+        self._lock = threading.RLock()
         self._sig = None
         self.chunks: list[dict] = []
         self._df: Counter = Counter()
@@ -109,13 +111,17 @@ class BM25Retriever(Retriever):
         sig = self._signature()
         if sig == self._sig:
             return
-        self._build(sig)
+        with self._lock:                                  # two requests must not rebuild the index at the same time
+            sig = self._signature()
+            if sig != self._sig:
+                self._build(sig)
 
     def _build(self, sig):
         chunks, df = [], Counter()
         for f, _, _ in sig:
             try:
-                raw = open(os.path.join(self.dir, f), encoding="utf-8").read()
+                with open(os.path.join(self.dir, f), encoding="utf-8") as fh:
+                    raw = fh.read()
                 meta, body = parse_document(raw, f)
                 for section, text in chunk_document(body):
                     clean = sanitise_doc(text)

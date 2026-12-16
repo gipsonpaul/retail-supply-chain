@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import threading
 import time
 
 # 9. Permission-aware retrieval (ReBAC): relation (user, owner, order) is read from the orders table,
@@ -42,18 +43,37 @@ def wrap_chunk(text: str, source: str) -> str:
 
 def load_policy_chunks(policy_dir=None) -> list:
     d = policy_dir or os.path.join(os.path.dirname(__file__), "..", "..", "data", "policies")
-    return [(f, open(os.path.join(d, f), encoding="utf8").read()) for f in sorted(os.listdir(d)) if f.endswith(".md")]
+    out = []
+    for f in sorted(os.listdir(d)):
+        if f.endswith(".md"):
+            with open(os.path.join(d, f), encoding="utf8") as fh:
+                out.append((f, fh.read()))
+    return out
 
 
 # 11. Memory-write validation & erasure
 MEMORY_FILE = os.getenv("MEMORY_FILE", os.path.join(os.path.dirname(__file__), "..", "..", "data", "memory.json"))
 
 
+_mem_lock = threading.Lock()
+
+
 def _load():
     try:
-        return json.load(open(MEMORY_FILE))
+        with open(MEMORY_FILE, encoding="utf8") as f:
+            return json.load(f)
     except Exception:
         return {}
+
+
+def _save(m: dict) -> None:
+    """Write to a temp file then rename, so a crash never leaves a half-written memory file."""
+    path = os.path.abspath(MEMORY_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf8") as f:
+        json.dump(m, f)
+    os.replace(tmp, path)
 
 
 def validate_memory_fact(fact: str) -> bool:
@@ -64,10 +84,10 @@ def validate_memory_fact(fact: str) -> bool:
 def memory_write(user_id: str, fact: str) -> bool:
     if not validate_memory_fact(fact):
         return False
-    m = _load()
-    m.setdefault(user_id, []).append({"fact": fact, "ts": time.time()})
-    os.makedirs(os.path.dirname(os.path.abspath(MEMORY_FILE)), exist_ok=True)
-    json.dump(m, open(MEMORY_FILE, "w"))
+    with _mem_lock:
+        m = _load()
+        m.setdefault(user_id, []).append({"fact": fact, "ts": time.time()})
+        _save(m)
     return True
 
 
@@ -77,7 +97,8 @@ def memory_read(user_id: str) -> list:
 
 def memory_erase(user_id: str) -> int:
     """GDPR / DPDP right to erasure."""
-    m = _load()
-    n = len(m.pop(user_id, []))
-    json.dump(m, open(MEMORY_FILE, "w"))
+    with _mem_lock:
+        m = _load()
+        n = len(m.pop(user_id, []))
+        _save(m)
     return n

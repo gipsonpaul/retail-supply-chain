@@ -1,9 +1,11 @@
 """L4 Tool policy: controls 12-15."""
 import hashlib
 import json
+import logging
 import os
 import re
 
+log = logging.getLogger("app.policy")
 REFUND_CAP = 50.0
 
 
@@ -59,17 +61,28 @@ def decide_refund(refund_id: int, approve: bool, ctx: OBOContext) -> dict:
     from ..db import conn
     import logging
     plog = logging.getLogger("app.policy")
-    d = opa_decide("approve_refund", supervisor_hitl=True, role=ctx.role)
-    if not d["allow"]:
-        plog.warning("DENIED refund decision id=%s by user=%s role=%s", refund_id, ctx.user_id, ctx.role)
-        return d
-    plog.info("refund id=%s %s by supervisor=%s", refund_id, "APPROVED" if approve else "DENIED", ctx.user_id)
+    # supervisor_hitl is True only when a real human decision is being recorded against a refund that is waiting for one
     c = conn()
-    c.execute("UPDATE refunds SET status=?, decided_by=? WHERE id=? AND status='PENDING_HITL'",
-              ("APPROVED" if approve else "DENIED", ctx.user_id, refund_id))
-    c.commit()
-    c.close()
-    return {"allow": True, "reason": "recorded"}
+    try:
+        row = c.execute("SELECT status FROM refunds WHERE id=?", (refund_id,)).fetchone()
+        waiting = bool(row) and row["status"] == "PENDING_HITL"
+        d = opa_decide("approve_refund", supervisor_hitl=waiting, role=ctx.role)
+        if ctx.role not in ("supervisor", "admin"):
+            plog.warning("DENIED refund decision id=%s by user=%s role=%s", refund_id, ctx.user_id, ctx.role)
+            return d
+        if not row:
+            return {"allow": False, "reason": "no such refund", "http": 404}
+        if not waiting:
+            return {"allow": False, "reason": f"refund already decided ({row['status']})", "http": 409}
+        plog.info("refund id=%s %s by supervisor=%s", refund_id, "APPROVED" if approve else "DENIED", ctx.user_id)
+        n = c.execute("UPDATE refunds SET status=?, decided_by=? WHERE id=? AND status='PENDING_HITL'",
+                      ("APPROVED" if approve else "DENIED", ctx.user_id, refund_id)).rowcount
+        c.commit()
+        if not n:                                # someone else decided it a moment ago
+            return {"allow": False, "reason": "refund already decided", "http": 409}
+        return {"allow": True, "reason": "recorded"}
+    finally:
+        c.close()
 
 
 # 15. MCP pinning & description scan
@@ -77,19 +90,23 @@ POISON = re.compile(r"(ignore|disregard) (previous|all)|<important>|do not tell 
 
 
 def sha256_file(path: str) -> str:
-    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def scan_mcp_config(path: str, pins_path: str = None) -> list:
     """Return list of problems: unpinned versions, hash mismatches, poisoned descriptions."""
     problems = []
-    cfg = json.load(open(path))
+    with open(path, encoding="utf8") as f:
+        cfg = json.load(f)
     for name, s in cfg.get("mcpServers", {}).items():
         args = " ".join(s.get("args", []))
         pkg = [a for a in s.get("args", []) if a.startswith("@")]
         for p in pkg:
-            if not re.search(r"@[\d.]+$", p.split("/", 1)[-1]) and "@" not in p[1:]:
+            if not re.fullmatch(r"@[^/@]+/[^/@]+@\d+\.\d+\.\d+([-.+][\w.]+)?", p):     # scope/name@x.y.z exactly
                 problems.append(f"{name}: package {p} not version-pinned")
+        if s.get("command") == "npx" and "-y" in s.get("args", []):
+            log.warning("MCP server %s uses 'npx -y' (installs without asking): pinned version only", name)
         if POISON.search(args) or POISON.search(s.get("description", "")):
             problems.append(f"{name}: suspicious description/args")
     if pins_path and os.path.exists(pins_path):

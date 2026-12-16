@@ -1,5 +1,18 @@
 .env
-.env.prod
+.env.*
+!.env.example
+# certificates and keys (company root CAs, TLS keys): never commit
+*.crt
+*.pem
+*.key
+*.cer
+*.p12
+*.pfx
+deploy/certs/
+# private documents and archives
+*.docx
+*.zip
+.pytest_cache/
 __pycache__/
 *.pyc
 .venv/

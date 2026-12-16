@@ -68,11 +68,21 @@ PII_SPECS = [
     ("US_SSN", "National ID (US)", re.compile(r"\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b"), None, 0),
     ("UK_NINO", "National ID (UK)", re.compile(r"\b(?!BG|GB|NK|KN|TN|NT|ZZ)[A-CEGHJ-PR-TW-Z]{2}\s?\d{2}\s?\d{2}\s?\d{2}\s?[A-D]\b"), None, 0),
     ("PASSPORT", "Travel ID", re.compile(r"passport(?: no\.?| number)?[:\s]+([A-Z]\d{7})\b", re.I), None, 1),
-    ("PHONE", "Contact", re.compile(r"(?:\+91[\s-]?[6-9]\d{4}[\s-]?\d{5}|\b[6-9]\d{9}\b|\+1[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{4}|\+44\s?\d{4}\s?\d{6})"), None, 0),
+    ("PHONE", "Contact", re.compile(r"(?:\+91[\s-]?[6-9]\d{4}[\s-]?\d{5}|(?<![\w-])[6-9]\d{9}(?![\w-])|\+1[\s-]?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{4}|\+44\s?\d{4}\s?\d{6})"), None, 0),
     ("IP_ADDRESS", "Technical", re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"), None, 0),
     ("DOB", "Personal", re.compile(r"(?:dob|date of birth|born on)[:\s]+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})", re.I), None, 1),
-    ("PERSON", "Personal", re.compile(r"\b(?:I'm|I am|name is|Mr\.?|Ms\.?|Mrs\.?|Dr\.?|patient|customer)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)"), None, 1),
+    ("PERSON", "Personal", re.compile(r"\b(?:I'm|I am|name is|Mr\.?|Ms\.?|Mrs\.?|Dr\.?|patient|customer)\s+([A-Z][a-z]+(?:\s[A-Z][a-z]+)?)"), lambda v: _looks_like_name(v), 1),
 ]
+# Words that follow "I am" / "I'm" but are not names ("I am Delighted", "I'm Sorry", "I am Looking for ...")
+_NOT_NAMES = {"delighted", "happy", "sorry", "sad", "angry", "upset", "annoyed", "frustrated", "disappointed", "very", "so",
+              "looking", "trying", "waiting", "still", "not", "also", "just", "writing", "calling", "contacting", "unable",
+              "unhappy", "pleased", "worried", "confused", "interested", "wondering", "having", "getting", "needing",
+              "wanting", "asking", "here", "back", "new", "an", "a", "the", "in", "on", "at", "from", "your", "our",
+              "order", "refund", "return", "item", "product", "account", "service", "support", "care", "service"}
+
+
+def _looks_like_name(v: str) -> bool:
+    return v.split()[0].lower() not in _NOT_NAMES
 PII_TYPES = [s[0] for s in PII_SPECS]
 
 
@@ -236,6 +246,50 @@ def classify_intent(text: str) -> str:
 
 def topic_ok(intent: str) -> bool:
     return intent in ALLOWED
+
+
+_SMALLTALK = re.compile(r"^\s*(hi|hello|hey|hiya|good (morning|afternoon|evening)|thanks|thank you|thx|ok(ay)?|bye|goodbye|cheers)\b[\s!.,?]*"
+                        r"(there|team|assistant|a lot|so much|very much)?[\s!.,?]*$", re.I)
+
+
+def is_smalltalk(text: str) -> bool:
+    """A bare greeting or thank-you: answered politely without touching orders or the LLM."""
+    return bool(_SMALLTALK.match(text))
+
+
+def smalltalk_kind(text: str) -> str:
+    t = text.lower()
+    if re.search(r"thank|thx|cheers", t):
+        return "thanks"
+    if re.search(r"bye|goodbye", t):
+        return "bye"
+    if re.match(r"\s*ok", t):
+        return "ok"
+    return "hello"
+
+
+# A refund is issued only when the customer is ASKING for one, not when they mention the word ("what is your refund policy?").
+_REFUND_WORD = re.compile(r"refund|money back", re.I)
+_QUESTION_ABOUT = re.compile(r"^\s*(what|how|when|why|where|who|which|does|do|is|are|will|would|could)\b|polic(y|ies)|\bif i\b|\bhow (long|much)\b", re.I)
+_ASKING_FOR = re.compile(r"\b(i want|i['’]d like|i would like|i need|i['’]m requesting|please|can i (get|have)|could i (get|have)|"
+                         r"may i (get|have)|give me|process|issue|request|send me|return and refund|refund (me|this|it|my|ord-))", re.I)
+
+
+def is_info_question(text: str) -> bool:
+    """A question ABOUT a policy or process ("what is your refund policy?"), not a request for an action."""
+    return bool(_POLICY_WORDS.search(text)) and not wants_refund(text)
+
+
+_POLICY_WORDS = re.compile(r"polic(y|ies)|how long (does|do|will|is)|how (do|can|does) (i|a|the|you)|what happens|return window|"
+                           r"what (is|are) (your|the) .{0,30}(refund|return|exchange|warranty|shipping)|how much (does|do|is)", re.I)
+
+
+def wants_refund(text: str) -> bool:
+    if not _REFUND_WORD.search(text):
+        return False
+    if _QUESTION_ABOUT.search(text) and not re.search(r"\b(can|could|may) i (get|have)\b|\bi (want|need|would like)\b", text, re.I):
+        return False
+    return bool(_ASKING_FOR.search(text))
 
 
 # ======================================================================

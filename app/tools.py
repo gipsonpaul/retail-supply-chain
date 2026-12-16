@@ -3,7 +3,6 @@ import logging
 from datetime import date
 
 from .db import conn
-from .guardrails.rag import can_view
 from .guardrails.tool_policy import opa_decide, queue_for_approval
 
 log = logging.getLogger("app.tools")
@@ -11,12 +10,13 @@ RETURN_WINDOW_DAYS = 30
 
 
 def get_order(order_id: str, user_id: str):
-    d = opa_decide("read_order")
-    if not d["allow"] or not can_view(user_id, order_id):
+    if not opa_decide("read_order")["allow"]:
         return None
     c = conn()
-    row = c.execute("SELECT * FROM orders WHERE order_id=? AND user_id=?", (order_id, user_id)).fetchone()
-    c.close()
+    try:      # ONE query that checks owner and fetches the order (control 9: the relation is user -> order in the same table)
+        row = c.execute("SELECT * FROM orders WHERE order_id=? AND user_id=?", (order_id, user_id)).fetchone()
+    finally:
+        c.close()
     return dict(row) if row else None
 
 
@@ -51,6 +51,13 @@ def request_refund(order: dict, user_id: str) -> dict:
         log.info("refund DENIED order=%s reason=%s", order["order_id"], el["reason"])
         return {"status": "DENIED", "reason": el["reason"]}
     amount = float(order["price"])
+    c = conn()
+    prior = c.execute("SELECT id, status FROM refunds WHERE order_id=? AND status IN ('AUTO_APPROVED','PENDING_HITL','APPROVED') "
+                      "ORDER BY id LIMIT 1", (order["order_id"],)).fetchone()
+    c.close()
+    if prior:                                   # one refund per order: a repeat message must never pay twice
+        log.warning("refund DUPLICATE order=%s user=%s existing=%s/%s", order["order_id"], user_id, prior["id"], prior["status"])
+        return {"status": "ALREADY_REQUESTED", "refund_id": prior["id"], "previous_status": prior["status"], "amount": amount}
     d = opa_decide("request_refund", amount=amount)
     if d["allow"]:
         c = conn()

@@ -57,9 +57,30 @@ def rate_limit_ok(user_id: str) -> bool:
     return True
 
 
+_spend_day = [time.strftime("%Y-%m-%d")]
+
+
+def _roll_day() -> None:
+    today = time.strftime("%Y-%m-%d")
+    if _spend_day[0] != today:                  # the budget is per day: reset at midnight
+        _spend.clear()
+        _spend_day[0] = today
+
+
 def record_spend(user_id: str, usd: float) -> bool:
+    _roll_day()
     _spend[user_id] += usd
     return _spend[user_id] <= DAILY_BUDGET_USD
+
+
+def budget_ok(user_id: str) -> bool:
+    _roll_day()
+    return _spend[user_id] <= DAILY_BUDGET_USD
+
+
+def estimate_cost_usd(prompt_chars: int, reply_chars: int) -> float:
+    """Rough cost (about 4 characters per token, $3 / $15 per million tokens). Good enough for a budget guard."""
+    return (prompt_chars / 4) * 3e-6 + (reply_chars / 4) * 15e-6
 
 
 # 3. ZDR / private endpoints
@@ -68,6 +89,10 @@ def zdr_headers() -> dict:
 
 
 def endpoint_is_private(url: str) -> bool:
+    """True only if the URL's HOST is on the allowlist (a substring match would accept 'evil.com/localhost')."""
+    from urllib.parse import urlparse
+
     from ..llm.claude_adapter import proxy_host
-    hosts = ["localhost", "127.0.0.1", "ollama", "api.anthropic.com"] + ([proxy_host()] if proxy_host() else [])
-    return any(h in url for h in hosts)
+    host = (urlparse(url).hostname or "").lower()
+    hosts = {"localhost", "127.0.0.1", "ollama", "api.anthropic.com"} | ({proxy_host().lower()} if proxy_host() else set())
+    return host in hosts

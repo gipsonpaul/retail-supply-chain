@@ -2,6 +2,7 @@ import csv
 import logging
 import os
 import time
+from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
@@ -21,7 +22,13 @@ from .guardrails import gateway  # noqa: E402
 from .guardrails.output_rails import audit, sigma_event  # noqa: E402
 from .guardrails.tool_policy import OBOContext, decide_refund, opa_decide  # noqa: E402
 
-app = FastAPI(title="Retail CX Orchestrator")
+@asynccontextmanager
+async def lifespan(_app):
+    _startup()
+    yield
+
+
+app = FastAPI(title="Retail CX Orchestrator", lifespan=lifespan)
 init_db()
 
 TOKEN_TTL = int(os.getenv("TOKEN_TTL_SECONDS", "28800"))      # 8 hours
@@ -31,7 +38,6 @@ def dev_login_on() -> bool:
     return os.getenv("ALLOW_DEV_LOGIN", "0") == "1"
 
 
-@app.on_event("startup")
 def _startup():
     from . import llm_router
     log.info("Starting Retail CX Orchestrator | mode=%s dev_login=%s",
@@ -304,7 +310,7 @@ def pending(ctx: OBOContext = Depends(require_approver)):
 def decision(refund_id: int, body: DecideIn, ctx: OBOContext = Depends(current_user)):
     r = decide_refund(refund_id, body.approve, ctx)
     if not r["allow"]:
-        raise HTTPException(403, r["reason"])
+        raise HTTPException(r.get("http", 403), r["reason"])
     return r
 
 
