@@ -256,25 +256,38 @@ def _customer_exists(customer_id: str) -> bool:
         c.close()
 
 
-@app.post("/api/v1/chat")
-def chat(body: ChatIn, ctx: OBOContext = Depends(current_user)):
+def _resolve_target(act_as: str, ctx: OBOContext, what: str = "chat") -> str:
+    """Which customer this request is for. Customers: only themselves. Approvers/admins: any existing customer (audited)."""
+    act_as = (act_as or "").strip()
     if ctx.role in ("supervisor", "admin"):
-        target = body.act_as.strip() or ctx.customer_id
+        target = act_as or ctx.customer_id
         if not target:
             raise HTTPException(400, "choose which customer to chat as")
         if not _customer_exists(target):
             raise HTTPException(404, "unknown customer")
-        log.info("chat as customer=%s by %s (%s)", target, ctx.user_id, ctx.role)
-        audit("act_as_customer", ctx.user_id, customer=target)
-    else:
-        target = ctx.customer_id
-        if not target:
-            raise HTTPException(403, "this login is not linked to a customer")
-        if body.act_as.strip() and body.act_as.strip() != target:
-            log.warning("DENIED act_as: %s (customer %s) tried to chat as %s", ctx.user_id, target, body.act_as)
-            sigma_event("act_as_denied", "high", ctx.user_id, f"tried to act as {body.act_as[:40]}")
-            raise HTTPException(403, "you can only chat as yourself")
-    return handle_chat(target, ctx.role, body.message)
+        log.info("%s as customer=%s by %s (%s)", what, target, ctx.user_id, ctx.role)
+        audit("act_as_customer", ctx.user_id, customer=target, via=what)
+        return target
+    target = ctx.customer_id
+    if not target:
+        raise HTTPException(403, "this login is not linked to a customer")
+    if act_as and act_as != target:
+        log.warning("DENIED act_as: %s (customer %s) tried to use %s as %s", ctx.user_id, target, what, act_as)
+        sigma_event("act_as_denied", "high", ctx.user_id, f"tried to act as {act_as[:40]}")
+        raise HTTPException(403, "you can only chat as yourself")
+    return target
+
+
+@app.post("/api/v1/chat")
+def chat(body: ChatIn, ctx: OBOContext = Depends(current_user)):
+    return handle_chat(_resolve_target(body.act_as, ctx), ctx.role, body.message)
+
+
+@app.get("/api/v1/orders/mine")
+def my_orders(act_as: str = "", ctx: OBOContext = Depends(current_user)):
+    """The signed-in customer's own orders (for the order panel in the chat screen), newest first."""
+    from . import tools
+    return sorted(tools.list_orders(_resolve_target(act_as, ctx, "orders")), key=lambda o: o["order_id"], reverse=True)
 
 
 @app.get("/api/v1/customers")

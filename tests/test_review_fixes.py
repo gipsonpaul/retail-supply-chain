@@ -156,3 +156,16 @@ def test_refund_status_is_in_plain_words():
     handle_chat("user-alice", "customer", "I want a refund for ORD-5512")
     r = handle_chat("user-alice", "customer", "please refund ORD-5512")
     assert "AUTO_APPROVED" not in r["reply"] and "already approved" in r["reply"]
+
+
+# ---- order panel endpoint (OBO: a customer sees only their own orders)
+def test_orders_mine_endpoint_is_scoped():
+    from fastapi.testclient import TestClient
+    from app import main
+    c = TestClient(main.app)
+    h = {"Authorization": "Bearer " + gateway.issue_token("user-alice")}
+    ids = [o["order_id"] for o in c.get("/api/v1/orders/mine", headers=h).json()]
+    assert set(ids) == {"ORD-5512", "ORD-5513"}
+    assert c.get("/api/v1/orders/mine", params={"act_as": "user-bob"}, headers=h).status_code == 403
+    sup = {"Authorization": "Bearer " + gateway.issue_token("sup1", "supervisor")}
+    assert {o["order_id"] for o in c.get("/api/v1/orders/mine", params={"act_as": "user-bob"}, headers=sup).json()} == {"ORD-6001", "ORD-6002"}

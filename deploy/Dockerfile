@@ -11,6 +11,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir -r requirements.txt
 COPY --chown=10001:10001 app app
 COPY --chown=10001:10001 ui ui
+COPY --chown=10001:10001 .streamlit .streamlit
 COPY --chown=10001:10001 data/policies data/policies
 COPY --chown=10001:10001 data/knowledge data/knowledge
 COPY --chown=10001:10001 models models
