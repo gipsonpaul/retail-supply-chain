@@ -13,7 +13,9 @@ Each file starts with a small header:
 The text is cut into chunks at every "## " heading, then ranked with BM25 (a classic keyword-ranking formula).
 No model download or GPU is needed, results are repeatable and every score can be explained.
 Set RETRIEVER in .env: bm25 (keywords, default), semantic (meaning, sentence-transformers) or hybrid (both merged, recommended).
-To use another vector store, write another class like BM25Retriever and register it in RETRIEVERS.
+Semantic/hybrid vectors are saved in SQLite with sqlite-vec (app/vector_store.py, VECTOR_STORE=sqlite|memory), so a
+restart only encodes new or changed chunks. To use another search backend, write a class like BM25Retriever and
+register it in RETRIEVERS.
 
 Safety: every chunk is cleaned with sanitise_doc (control 10) when the index is built, and documents marked
 audience=staff are never returned to customers (control 9, permission-aware retrieval).
@@ -167,7 +169,7 @@ class BM25Retriever(Retriever):
 
     @staticmethod
     def _public(c: dict, score: float, **extra) -> dict:
-        return {**{k_: v for k_, v in c.items() if k_ not in ("tf", "len", "vec")}, "score": round(score, 2), **extra}
+        return {**{k_: v for k_, v in c.items() if k_ not in ("tf", "len", "vec", "vid")}, "score": round(score, 2), **extra}
 
     def search(self, query: str, role: str = "customer", k: int = 4, min_score: float = 0.0) -> list:
         hits = [self._public(c, s) for s, c in self._rank_bm25(query, role)[:k] if s >= min_score]
@@ -225,29 +227,68 @@ class SemanticRetriever(BM25Retriever):
         super().__init__(directory)
         self._np = None
         self.model_error = ""
+        self._store = None                                 # SqliteVecStore, opened on first build (VECTOR_STORE)
+        self._store_tried = False
+        self._by_id: dict = {}                             # saved vector id -> chunks with that exact text
+
+    def _get_store(self):
+        if not self._store_tried:
+            self._store_tried = True
+            from . import vector_store
+            self._store = vector_store.open_store()
+        return self._store
 
     def _build(self, sig):
         super()._build(sig)
         self._np = None
+        self._by_id = {}
         if not self.chunks:
             return
         try:
             import numpy as np
             self._np = np
-            model = load_embedding_model()
+            model = load_embedding_model()                 # also when every vector is saved: a missing model shows at start-up
             texts = [f"{c['title']}. {c['section']}. {c['text']}" for c in self.chunks]
+            store = self._get_store()
+            if store is not None:
+                try:
+                    self._build_saved(store, model, texts)
+                    self.model_error = ""
+                    return
+                except Exception as e:                     # database trouble: this build keeps vectors in memory
+                    log.error("KNOWLEDGE could not use saved vectors, encoding in memory instead: %s: %s", type(e).__name__, e)
+                    for c in self.chunks:
+                        c.pop("vid", None)
+                    self._by_id = {}
             vecs = model.encode(texts, normalize_embeddings=True, show_progress_bar=False)
             for c, v in zip(self.chunks, vecs):
                 c["vec"] = v
             self.model_error = ""
-            log.info("KNOWLEDGE embeddings ready: %d chunks, %d dimensions", len(self.chunks), len(vecs[0]))
+            log.info("KNOWLEDGE embeddings ready: %d chunks, %d dimensions (in memory)", len(self.chunks), len(vecs[0]))
         except Exception as e:
             self.model_error = f"{type(e).__name__}: {e}"
             log.error("KNOWLEDGE semantic search is OFF, using keyword search instead. Reason: %s", self.model_error)
 
+    def _build_saved(self, store, model, texts: list) -> None:
+        """Encode only chunks whose text has no saved vector yet; reuse the rest; drop vectors no chunk uses any more."""
+        from . import vector_store
+        key = vector_store.model_key(_model_name())
+        hashes = [vector_store.text_hash(t) for t in texts]
+        ids = store.lookup(key, hashes)
+        todo = {h: t for h, t in zip(hashes, texts) if h not in ids}
+        if todo:
+            vecs = model.encode(list(todo.values()), normalize_embeddings=True, show_progress_bar=False)
+            ids.update(store.add(key, list(zip(todo.keys(), vecs))))
+        for c, h in zip(self.chunks, hashes):
+            c["vid"] = ids[h]
+            self._by_id.setdefault(ids[h], []).append(c)
+        dropped = store.prune(key, set(self._by_id))
+        log.info("KNOWLEDGE embeddings ready: %d chunks (%d encoded now, %d reused, %d old removed) saved in %s",
+                 len(self.chunks), len(todo), len(self.chunks) - sum(1 for h in hashes if h in todo), dropped, store.path)
+
     @property
     def semantic_ready(self) -> bool:
-        return bool(self.chunks) and not self.model_error and "vec" in self.chunks[0]
+        return bool(self.chunks) and not self.model_error and ("vec" in self.chunks[0] or "vid" in self.chunks[0])
 
     def _rank_semantic(self, query: str, role: str) -> list:
         """[(cosine similarity, chunk)] best first, or None if embeddings are unavailable."""
@@ -261,6 +302,14 @@ class SemanticRetriever(BM25Retriever):
             log.error("KNOWLEDGE query embedding failed, using keyword search instead: %s", self.model_error)
             return None
         allowed = self._allowed(role)
+        if self._by_id:                                    # vectors saved in SQLite: nearest-neighbour search there
+            from . import vector_store
+            try:
+                found = self._store.search(vector_store.model_key(_model_name()), qv, len(self._by_id))
+            except Exception as e:
+                log.error("KNOWLEDGE vector search failed, using keyword search instead: %s: %s", type(e).__name__, e)
+                return None
+            return [(float(s), c) for vid, s in found for c in self._by_id.get(vid, ()) if c["audience"] in allowed]
         sims = [(float(self._np.dot(qv, c["vec"])), c) for c in self.chunks if c["audience"] in allowed]
         sims.sort(key=lambda x: x[0], reverse=True)
         return sims
@@ -276,7 +325,9 @@ class SemanticRetriever(BM25Retriever):
 
     def stats(self) -> dict:
         st = super().stats()
-        st.update(embedding_model=_model_name(), semantic_ready=self.semantic_ready, model_error=self.model_error)
+        st.update(embedding_model=_model_name(), semantic_ready=self.semantic_ready, model_error=self.model_error,
+                  vector_store=f"sqlite-vec {self._store.version}" if self._by_id else "memory",
+                  saved_vectors=len(self._by_id))
         return st
 
 

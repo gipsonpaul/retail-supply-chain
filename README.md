@@ -90,6 +90,7 @@ All settings live in `.env`. See [.env.example](.env.example) for the full list.
 | `LLM_PROVIDERS` | Order of adapters, e.g. `claude,ollama` |
 | `RETRIEVER` | `bm25`, `semantic` or `hybrid` |
 | `EMBEDDING_MODEL` | Path or name of the sentence-transformers model |
+| `VECTOR_STORE`, `VECTOR_DB_PATH` | `sqlite` (default) saves knowledge vectors with sqlite-vec in `DB_PATH` (or `VECTOR_DB_PATH`); `memory` re-encodes on every start |
 | `RAG_TOP_K`, `RAG_MIN_SCORE`, `RAG_MIN_SEMANTIC` | Search tuning |
 | `ALLOW_DEV_LOGIN` | Dev tokens without a password. Keep `0` outside local testing |
 | `SHOW_DEMO_LOGINS`, `SEED_DEMO_DATA` | Demo accounts on the login page and demo data seeding |

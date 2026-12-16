@@ -8,5 +8,6 @@ streamlit
 pytest
 langgraph
 sentence-transformers
+sqlite-vec
 PyJWT
 pandas
